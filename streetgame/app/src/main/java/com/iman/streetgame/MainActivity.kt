@@ -4,6 +4,8 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
@@ -46,6 +48,14 @@ class MainActivity : Activity() {
             setBackgroundColor(0x99101B2B.toInt())
         }
         root.addView(controls, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        val stick = JoystickView(this) { x, y -> game.renderer.setMove(x, y) }
+        root.addView(stick, FrameLayout.LayoutParams(170, 170, Gravity.BOTTOM or Gravity.LEFT).apply { leftMargin = 24; bottomMargin = 28 })
+        val run = TextView(this).apply {
+            text = "دویدن"; gravity = Gravity.CENTER; textSize = 14f; setTextColor(Color.WHITE)
+            setPadding(22, 16, 22, 16); setBackgroundColor(0xDDB87927.toInt())
+            setOnTouchListener { _, e -> game.renderer.setRun(e.action != MotionEvent.ACTION_UP && e.action != MotionEvent.ACTION_CANCEL); true }
+        }
+        root.addView(run, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.RIGHT).apply { rightMargin = 24; bottomMargin = 30 })
         setContentView(root)
         game.onStats = { coins, done -> runOnUiThread { hud.text = "شهر بی‌قانون  •  پول: $coins  •  بسته‌ها: $done/5" } }
     }
@@ -98,6 +108,7 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
     @Volatile private var iz = 0f
     @Volatile private var lookDelta = 0f
     @Volatile private var running = false
+    fun setRun(value: Boolean) { running = value }
     private var px = 0f; private var pz = 0f; private var yaw = 0f
     private var coins = 0; private var collected = 0
     private val parcels = arrayOf(floatArrayOf(5f,-4f), floatArrayOf(-7f,-8f), floatArrayOf(10f,8f), floatArrayOf(-11f,5f), floatArrayOf(1f,14f))
@@ -210,5 +221,32 @@ private class Cube {
         GLES20.glVertexAttribPointer(pos,3,GLES20.GL_FLOAT,false,12,vb)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES,indices.size,GLES20.GL_UNSIGNED_SHORT,ib)
         GLES20.glDisableVertexAttribArray(pos)
+    }
+}
+private class JoystickView(context: android.content.Context, val changed: (Float, Float) -> Unit) : android.view.View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var dx = 0f
+    private var dy = 0f
+    private var active = false
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f; val cy = height / 2f; val r = min(width, height) * .43f
+        paint.color = 0x66334455; canvas.drawCircle(cx, cy, r, paint)
+        paint.color = 0xAAE9EDF2.toInt(); paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f
+        canvas.drawCircle(cx, cy, r, paint); paint.style = Paint.Style.FILL
+        paint.color = if (active) 0xFFE0A64A.toInt() else 0xCCFFFFFF.toInt()
+        canvas.drawCircle(cx + dx * r * .62f, cy + dy * r * .62f, r * .34f, paint)
+    }
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val cx = width / 2f; val cy = height / 2f; val r = min(width, height) * .43f
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                active = true; val x = e.x - cx; val y = e.y - cy; val len = hypot(x, y)
+                val k = if (len > r) r / len else 1f
+                dx = (x * k / r).coerceIn(-1f, 1f); dy = (y * k / r).coerceIn(-1f, 1f)
+                changed(dx, -dy); invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { active = false; dx = 0f; dy = 0f; changed(0f, 0f); invalidate() }
+        }
+        return true
     }
 }
