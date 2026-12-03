@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         }
         root.addView(carButton, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.RIGHT).apply { rightMargin = 24; bottomMargin = 94 })
         setContentView(root)
-        game.onStats = { coins, done -> runOnUiThread { hud.text = "شهر بی‌قانون  •  پول: $coins  •  بسته‌ها: $done/5" } }
+        game.onStats = { coins, done -> runOnUiThread { hud.text = "شهر بی‌قانون  •  پول: $coins  •  بسته‌ها: $done/5" + if (done >= 3) "  •  تحت تعقیب!" else "" } }
     }
     override fun onPause() { super.onPause(); game.onPause() }
     override fun onResume() { super.onResume(); game.onResume() }
