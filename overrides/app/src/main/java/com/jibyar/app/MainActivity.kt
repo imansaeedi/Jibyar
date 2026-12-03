@@ -23,12 +23,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import java.security.MessageDigest
 import java.text.DecimalFormat
@@ -36,18 +38,23 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF081321)
-private val Panel = Color(0xFF14243A)
-private val Panel2 = Color(0xFF1D344D)
-private val Mint = Color(0xFF69E4B9)
-private val Muted = Color(0xFF91A4BA)
-private val Red = Color(0xFFFF7F89)
-private val White = Color(0xFFF4F8FC)
+private val Bg = Color(0xFF080D1B)
+private val Panel = Color(0xFF111B2E)
+private val Panel2 = Color(0xFF202D49)
+private val Mint = Color(0xFF76E8CC)
+private val Violet = Color(0xFF9B8CFF)
+private val Muted = Color(0xFF9AAAC0)
+private val Red = Color(0xFFFF788C)
+private val White = Color(0xFFF5F7FF)
 
 data class Entry(val id: Long, val title: String, val amount: Long, val category: String, val isIncome: Boolean, val date: String)
 data class Debt(val id: Long, val title: String, val amount: Long, val paid: Long, val isOwedToMe: Boolean, val dueDate: String) {
     val remaining: Long get() = (amount - paid).coerceAtLeast(0L)
 }
+data class SavingsGoal(val id: Long, val title: String, val target: Long, val saved: Long, val dueDate: String) {
+    val remaining: Long get() = (target - saved).coerceAtLeast(0L)
+}
+data class BackupData(val version: Int = 2, val entries: List<Entry>? = emptyList(), val debts: List<Debt>? = emptyList(), val goals: List<SavingsGoal>? = emptyList(), val exportedAt: Long = System.currentTimeMillis())
 
 class MainActivity : ComponentActivity() {
     private var csvPending = ""
@@ -59,14 +66,21 @@ class MainActivity : ComponentActivity() {
         val initial: List<Entry> = try { gson.fromJson(prefs.getString("entries", "[]"), type) ?: emptyList<Entry>() } catch (_: Exception) { emptyList() }
         val debtType = object : TypeToken<MutableList<Debt>>() {}.type
         val initialDebts: List<Debt> = try { gson.fromJson(prefs.getString("debts", "[]"), debtType) ?: emptyList<Debt>() } catch (_: Exception) { emptyList() }
-        val restored = mutableStateOf<List<Entry>?>(null)
+        val goalType = object : TypeToken<MutableList<SavingsGoal>>() {}.type
+        val initialGoals: List<SavingsGoal> = try { gson.fromJson(prefs.getString("goals", "[]"), goalType) ?: emptyList<SavingsGoal>() } catch (_: Exception) { emptyList() }
+        val restored = mutableStateOf<String?>(null)
         val backup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-            if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(prefs.getString("entries", "[]") ?: "[]") } }
+            if (uri != null) runCatching {
+                val rows = gson.fromJson<List<Entry>>(prefs.getString("entries", "[]") ?: "[]", type) ?: emptyList()
+                val debts = gson.fromJson<List<Debt>>(prefs.getString("debts", "[]") ?: "[]", debtType) ?: emptyList()
+                val goals = gson.fromJson<List<SavingsGoal>>(prefs.getString("goals", "[]") ?: "[]", goalType) ?: emptyList()
+                val snapshot = gson.toJson(BackupData(entries = rows, debts = debts, goals = goals))
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(snapshot) }
+            }
         }
         val restore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) runCatching {
-                val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "[]"
-                restored.value = gson.fromJson<List<Entry>>(json, type) ?: emptyList()
+                restored.value = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "[]"
             }
         }
         val csv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -74,7 +88,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Bg, surface = Panel, onSurface = White)) {
-                JibyarApp(initial, initialDebts, restored.value, prefs,
+                JibyarApp(initial, initialDebts, initialGoals, restored.value, prefs,
                     { backup.launch("Jibyar-backup.json") },
                     { restore.launch(arrayOf("application/json", "text/*")) },
                     { rows -> csvPending = rows; csv.launch("Jibyar-transactions.csv") })
@@ -84,10 +98,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: List<Entry>?, prefs: android.content.SharedPreferences,
+private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, initialGoals: List<SavingsGoal>, restored: String?, prefs: android.content.SharedPreferences,
                       backup: () -> Unit, restore: () -> Unit, exportCsv: (String) -> Unit) {
     val entries = remember { mutableStateListOf<Entry>().also { it.addAll(initial) } }
     val debts = remember { mutableStateListOf<Debt>().also { it.addAll(initialDebts) } }
+    val goals = remember { mutableStateListOf<SavingsGoal>().also { it.addAll(initialGoals) } }
+    var showGoalDialog by remember { mutableStateOf(false) }
+    var contributingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var showDebtDialog by remember { mutableStateOf(false) }
     var settlingDebt by remember { mutableStateOf<Debt?>(null) }
     var page by remember { mutableStateOf("خانه") }
@@ -108,9 +125,22 @@ private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: 
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(2400); splash = false }
     LaunchedEffect(restored) {
         if (restored != null) {
-            entries.clear(); entries.addAll(restored)
-            prefs.edit().putString("entries", Gson().toJson(restored)).apply()
-            notice = "اطلاعات پشتیبان بازیابی شد"
+            val gson = Gson()
+            val backupObject = runCatching { gson.fromJson(restored, BackupData::class.java) }.getOrNull()
+            val legacyRows = if (backupObject?.entries == null) runCatching {
+                val parsed = JsonParser.parseString(restored)
+                if (parsed.isJsonArray) gson.fromJson<List<Entry>>(restored, object : TypeToken<List<Entry>>() {}.type) else emptyList()
+            }.getOrDefault(emptyList()) else emptyList()
+            val rows = backupObject?.entries ?: legacyRows
+            val restoredDebts = backupObject?.debts ?: emptyList()
+            val restoredGoals = backupObject?.goals ?: emptyList()
+            entries.clear(); entries.addAll(rows)
+            debts.clear(); debts.addAll(restoredDebts)
+            goals.clear(); goals.addAll(restoredGoals)
+            prefs.edit().putString("entries", gson.toJson(rows))
+                .putString("debts", gson.toJson(restoredDebts))
+                .putString("goals", gson.toJson(restoredGoals)).apply()
+            notice = "پشتیبان کامل بازیابی شد"
         }
     }
     val income = entries.filter { it.isIncome }.sumOf { it.amount }
@@ -126,7 +156,7 @@ private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: 
             if (page == "خانه" || page == "تراکنش‌ها") FloatingActionButton(onClick = { editing = null; showEntry = true }, containerColor = Mint, contentColor = Bg) { Icon(Icons.Default.Add, "افزودن") }
         }, bottomBar = {
             NavigationBar(containerColor = Panel) {
-                listOf("خانه" to Icons.Default.Home, "تراکنش‌ها" to Icons.Default.ReceiptLong, "گزارش" to Icons.Default.Analytics, "ابزارها" to Icons.Default.Tune, "درباره" to Icons.Default.Person).forEach { (name, icon) ->
+                listOf("خانه" to Icons.Default.Home, "تراکنش‌ها" to Icons.Default.ReceiptLong, "گزارش" to Icons.Default.Analytics, "اهداف" to Icons.Default.Flag, "ابزارها" to Icons.Default.Tune).forEach { (name, icon) ->
                     NavigationBarItem(selected = page == name, onClick = { page = name }, icon = { Icon(icon, null) }, label = { Text(name, fontSize = 9.sp) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Mint, selectedTextColor = Mint, indicatorColor = Panel2, unselectedIconColor = Muted, unselectedTextColor = Muted))
                 }
@@ -138,9 +168,11 @@ private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: 
                 "تراکنش‌ها" -> TransactionsPage(Modifier.padding(padding), entries, query, { query = it }, filter, { filter = it },
                     { editing = it; showEntry = true }, { deleteEntry = it })
                 "گزارش" -> ReportsPage(Modifier.padding(padding), income, expense, entries)
+                "اهداف" -> GoalsPage(Modifier.padding(padding), goals, { showGoalDialog = true }, { contributingGoal = it }, { goal -> goals.remove(goal); prefs.edit().putString("goals", Gson().toJson(goals.toList())).apply() })
                 "بدهی‌ها" -> DebtsPage(Modifier.padding(padding), debts, { showDebtDialog = true }, { settlingDebt = it }, { debt -> debts.remove(debt); prefs.edit().putString("debts", Gson().toJson(debts.toList())).apply() }, { page = "ابزارها" })
                 "ابزارها" -> ToolsPage(Modifier.padding(padding), budget, backup, restore, { exportCsv(csvFor(entries)) },
-                    { settingPin = true }, { pinHash = ""; prefs.edit().remove("pin").apply(); notice = "قفل غیرفعال شد" }, { budgetText = budget.toString(); budgetDialog = true }, { page = "بدهی‌ها" })
+                    { settingPin = true }, { pinHash = ""; prefs.edit().remove("pin").apply(); notice = "قفل غیرفعال شد" }, { budgetText = budget.toString(); budgetDialog = true }, { page = "بدهی‌ها" }, { page = "درباره" })
+                "درباره" -> AboutPage(Modifier.padding(padding))
                 else -> AboutPage(Modifier.padding(padding))
             }
         }
@@ -152,6 +184,18 @@ private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: 
             pinHash = hash(pin); prefs.edit().putString("pin", pinHash).apply()
             settingPin = false; notice = "قفل برنامه فعال شد"
         }, { settingPin = false })
+        if (showGoalDialog) GoalDialog({ showGoalDialog = false }) { goal ->
+            goals.add(goal); prefs.edit().putString("goals", Gson().toJson(goals.toList())).apply()
+            showGoalDialog = false
+        }
+        if (contributingGoal != null) GoalContributionDialog(contributingGoal!!, { contributingGoal = null }) { amount ->
+            val current = contributingGoal!!
+            val updated = current.copy(saved = (current.saved + amount).coerceAtMost(current.target))
+            val index = goals.indexOfFirst { it.id == current.id }
+            if (index >= 0) goals[index] = updated
+            prefs.edit().putString("goals", Gson().toJson(goals.toList())).apply()
+            contributingGoal = null
+        }
         if (showDebtDialog) DebtDialog({ showDebtDialog = false }) { debt ->
             debts.add(debt); prefs.edit().putString("debts", Gson().toJson(debts.toList())).apply()
             showDebtDialog = false
@@ -453,17 +497,18 @@ private fun ReportLine(label: String, amount: Long, color: Color) {
 
 @Composable
 private fun ToolsPage(modifier: Modifier, budget: Long, backup: () -> Unit, restore: () -> Unit, csv: () -> Unit,
-                      setPin: () -> Unit, removePin: () -> Unit, editBudget: () -> Unit, openDebts: () -> Unit) {
+                      setPin: () -> Unit, removePin: () -> Unit, editBudget: () -> Unit, openDebts: () -> Unit, openAbout: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Heading("ابزارهای جیب‌یار", "تنظیمات و امکانات کاربردی")
         Spacer(Modifier.height(16.dp))
         Tool(Icons.Default.Flag, "بودجه‌بندی ماهانه", if (budget > 0) "سقف فعلی: " + money(budget) + " تومان" else "برای هزینه‌هایت سقف تعیین کن", editBudget)
         Tool(Icons.Default.Handshake, "مدیریت بدهی و طلب", "ثبت بدهی، طلب و تسویه مرحله‌ای", openDebts)
-        Tool(Icons.Default.FileDownload, "پشتیبان‌گیری", "ذخیره تراکنش‌ها در فایل JSON", backup)
+        Tool(Icons.Default.FileDownload, "پشتیبان‌گیری کامل", "ذخیره تراکنش‌ها، بدهی‌ها و اهداف در یک فایل", backup)
         Tool(Icons.Default.Restore, "بازیابی اطلاعات", "بازگردانی فایل پشتیبان جیب‌یار", restore)
         Tool(Icons.Default.TableChart, "خروجی CSV", "قابل بازشدن در Excel و Google Sheets", csv)
         Tool(Icons.Default.Lock, "تنظیم رمز ورود", "قفل محلی چهاررقمی برای ورود به برنامه", setPin)
         Tool(Icons.Default.LockOpen, "حذف قفل برنامه", "غیرفعال‌کردن رمز ورود", removePin)
+        Tool(Icons.Default.Info, "درباره جیب‌یار", "نسخه برنامه و اطلاعات سازنده", openAbout)
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.padding(top = 8.dp)) {
             Column(Modifier.padding(15.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.PrivacyTip, null, tint = Mint); Spacer(Modifier.width(8.dp)); Text("حریم خصوصی", color = White, fontWeight = FontWeight.Bold) }
@@ -475,6 +520,101 @@ private fun ToolsPage(modifier: Modifier, budget: Long, backup: () -> Unit, rest
 }
 
 
+
+
+@Composable
+private fun GoalsPage(modifier: Modifier, goals: List<SavingsGoal>, add: () -> Unit, contribute: (SavingsGoal) -> Unit, delete: (SavingsGoal) -> Unit) {
+    val totalTarget = goals.sumOf { it.target }
+    val totalSaved = goals.sumOf { it.saved }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 20.dp)) {
+        Heading("هدف‌های پس‌انداز", "برای چیزهایی که واقعاً برات مهم‌اند برنامه بساز")
+        Spacer(Modifier.height(15.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Panel2), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp)) {
+                Text("مجموع پس‌انداز هدف‌ها", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(7.dp))
+                Text(money(totalSaved) + " تومان", color = White, fontSize = 27.sp, fontWeight = FontWeight.Black)
+                Text("از " + money(totalTarget) + " تومان هدف تعیین‌شده", color = Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(progress = { if (totalTarget > 0) (totalSaved.toFloat() / totalTarget).coerceIn(0f,1f) else 0f }, modifier = Modifier.fillMaxWidth().height(8.dp), color = Mint, trackColor = Panel)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Button(onClick = add, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
+            Icon(Icons.Default.Add, null); Spacer(Modifier.width(7.dp)); Text("ساخت هدف جدید")
+        }
+        Spacer(Modifier.height(12.dp))
+        if (goals.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Flag, null, tint = Violet, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("هنوز هدفی نساختی", color = White, fontWeight = FontWeight.Bold)
+                    Text("برای خرید، سفر یا هر برنامه‌ای یک هدف پس‌انداز بساز.", color = Muted, fontSize = 11.sp)
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(goals.sortedByDescending { it.id }, key = { it.id }) { goal ->
+                    val progress = if (goal.target > 0) (goal.saved.toFloat() / goal.target).coerceIn(0f,1f) else 0f
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(42.dp).background(Violet.copy(alpha=.14f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Savings, null, tint = Violet)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(goal.title, color = White, fontWeight = FontWeight.Bold)
+                                    Text("مهلت: " + goal.dueDate, color = Muted, fontSize = 10.sp)
+                                }
+                                IconButton(onClick = { delete(goal) }) { Icon(Icons.Default.DeleteOutline, "حذف هدف", tint = Muted) }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("پس‌انداز: " + money(goal.saved), color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("هدف: " + money(goal.target), color = Muted, fontSize = 11.sp)
+                            }
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(7.dp), color = Violet, trackColor = Panel2)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (goal.remaining == 0L) "هدف تکمیل شد 🎉" else money(goal.remaining) + " تومان تا هدف", color = if (goal.remaining == 0L) Mint else Muted, fontSize = 10.sp)
+                                TextButton(enabled = goal.remaining > 0, onClick = { contribute(goal) }) { Text("ثبت پس‌انداز", color = Mint) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalDialog(dismiss: () -> Unit, save: (SavingsGoal) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
+    var due by remember { mutableStateOf("بدون مهلت") }
+    AlertDialog(onDismissRequest = dismiss, containerColor = Panel,
+        title = { Text("ساخت هدف پس‌انداز", color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            OutlinedTextField(title, { title = it }, label = { Text("عنوان هدف؛ مثلاً خرید لپ‌تاپ") }, singleLine = true)
+            OutlinedTextField(target, { target = it.filter(Char::isDigit) }, label = { Text("مبلغ هدف به تومان") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+            OutlinedTextField(due, { due = it }, label = { Text("مهلت (اختیاری)") }, singleLine = true)
+        } },
+        confirmButton = { TextButton(enabled = title.isNotBlank() && (target.toLongOrNull() ?: 0L) > 0, onClick = { save(SavingsGoal(System.currentTimeMillis(), title.trim(), target.toLong(), 0L, due.ifBlank { "بدون مهلت" })) }) { Text("ذخیره هدف", color = Mint) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
+}
+
+@Composable
+private fun GoalContributionDialog(goal: SavingsGoal, dismiss: () -> Unit, confirm: (Long) -> Unit) {
+    var amount by remember(goal.id, goal.saved) { mutableStateOf(goal.remaining.toString()) }
+    AlertDialog(onDismissRequest = dismiss, containerColor = Panel,
+        title = { Text("افزودن به " + goal.title, color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مانده تا هدف: " + money(goal.remaining) + " تومان", color = Muted, fontSize = 12.sp)
+            OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("مبلغ پس‌انداز جدید") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+        } },
+        confirmButton = { TextButton(enabled = (amount.toLongOrNull() ?: 0L) in 1..goal.remaining, onClick = { confirm(amount.toLong()) }) { Text("ثبت پس‌انداز", color = Mint) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
+}
 
 @Composable
 private fun DebtsPage(modifier: Modifier, debts: List<Debt>, add: () -> Unit, settle: (Debt) -> Unit, delete: (Debt) -> Unit, back: () -> Unit) {
