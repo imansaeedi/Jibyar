@@ -20,6 +20,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Inspect Android project structure
+        run: |
+          echo '--- PROJECT FILES ---'
+          find source -maxdepth 6 -type f | sort | head -200
+          echo '--- MANIFESTS ---'
+          find source -name AndroidManifest.xml -print -exec sed -n '1,220p' {} \\\;
+          echo '--- GRADLE FILES ---'
+          find source -maxdepth 4 \\( -name '*.gradle' -o -name '*.gradle.kts' \\) -print
+
       - name: Build APK
         uses: gradle/gradle-build-action@v3
         with:
