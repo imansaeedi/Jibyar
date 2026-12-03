@@ -195,31 +195,114 @@ private fun Heading(title: String, subtitle: String) {
 @Composable
 private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, monthExpense: Long, recent: List<Entry>, budget: Long, ratio: Float,
                      all: () -> Unit, edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(top = 22.dp, bottom = 25.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text("جیب‌یار", color = White, fontSize = 29.sp, fontWeight = FontWeight.Black); Text("کنترل پول، با یک نگاه", color = Muted, fontSize = 12.sp) }
-            Box(Modifier.size(48.dp).background(Panel2, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(27.dp)) }
-        } }
-        item { Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Panel2)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Wallet, null, tint = Mint); Spacer(Modifier.width(8.dp)); Text("موجودی خالص", color = Muted, fontSize = 13.sp) }
-                Spacer(Modifier.height(12.dp)); Text(money(balance), color = White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold); Text("تومان", color = Muted, fontSize = 11.sp)
-                Spacer(Modifier.height(20.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MoneyTile("درآمد کل", income, Mint, Modifier.weight(1f), Icons.Default.TrendingUp)
-                    MoneyTile("هزینه کل", expense, Red, Modifier.weight(1f), Icons.Default.TrendingDown)
+    val positive = balance >= 0
+    LazyColumn(
+        modifier.fillMaxSize().background(Bg).padding(horizontal = 17.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("سلام، خوش اومدی 👋", color = Muted, fontSize = 12.sp)
+                    Text("داشبورد مالی تو", color = White, fontSize = 25.sp, fontWeight = FontWeight.Black)
+                }
+                Box(Modifier.size(48.dp).background(Panel2, RoundedCornerShape(17.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(26.dp))
                 }
             }
-        } }
-        if (budget > 0) item { Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("بودجه ماهانه", color = White, fontWeight = FontWeight.Bold); Text((ratio * 100).toInt().toString() + "٪", color = if (ratio > .9f) Red else Mint) }
-                Spacer(Modifier.height(10.dp)); LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(9.dp), color = if (ratio > .9f) Red else Mint, trackColor = Panel2)
-                Spacer(Modifier.height(7.dp)); Text(money(monthExpense) + " از " + money(budget) + " تومان در این ماه", color = Muted, fontSize = 11.sp)
+        }
+        item {
+            Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
+                Box {
+                    Canvas(Modifier.matchParentSize()) {
+                        drawCircle(Mint.copy(alpha = .07f), radius = size.width * .42f, center = androidx.compose.ui.geometry.Offset(size.width * 1.02f, size.height * .08f))
+                        drawCircle(Mint.copy(alpha = .045f), radius = size.width * .28f, center = androidx.compose.ui.geometry.Offset(size.width * .86f, size.height * .12f))
+                    }
+                    Column(Modifier.fillMaxWidth().padding(21.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Wallet, null, tint = Mint, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.width(8.dp)); Text("موجودی خالص ثبت‌شده", color = Muted, fontSize = 12.sp)
+                            }
+                            Surface(color = (if (positive) Mint else Red).copy(alpha = .13f), shape = RoundedCornerShape(30.dp)) {
+                                Text(if (positive) "وضعیت مثبت" else "نیازمند توجه", color = if (positive) Mint else Red, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(13.dp))
+                        Text(money(balance), color = White, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+                        Text("تومان", color = Muted, fontSize = 11.sp)
+                        Spacer(Modifier.height(20.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Surface(Modifier.weight(1f), color = Bg.copy(alpha = .42f), shape = RoundedCornerShape(17.dp)) {
+                                Column(Modifier.padding(13.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.TrendingUp, null, tint = Mint, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp)); Text("کل درآمد", color = Muted, fontSize = 10.sp)
+                                    }
+                                    Spacer(Modifier.height(7.dp)); Text(money(income), color = Mint, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(Modifier.weight(1f), color = Bg.copy(alpha = .42f), shape = RoundedCornerShape(17.dp)) {
+                                Column(Modifier.padding(13.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.TrendingDown, null, tint = Red, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp)); Text("کل هزینه", color = Muted, fontSize = 10.sp)
+                                    }
+                                    Spacer(Modifier.height(7.dp)); Text(money(expense), color = Red, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        } }
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("آخرین تراکنش‌ها", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = all) { Text("مشاهده همه", color = Mint) } } }
-        if (recent.isEmpty()) item { Empty() } else items(recent, key = { it.id }) { EntryRow(it, { edit(it) }, { delete(it) }) }
-        item { Text("طراحی و توسعه: ایمان سعیدی", color = Muted, fontSize = 10.sp) }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(17.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("خرج‌و‌مخارج این ماه", color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text(if (budget > 0) "میزان مصرف بودجه ماهانه" else "جمع هزینه‌های ثبت‌شده در ماه جاری", color = Muted, fontSize = 10.sp)
+                        }
+                        Box(Modifier.size(38.dp).background(Panel2, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.CalendarMonth, null, tint = Mint)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp)); Text(money(monthExpense) + " تومان", color = White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(12.dp))
+                    if (budget > 0) {
+                        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(8.dp), color = if (ratio >= .9f) Red else Mint, trackColor = Panel2)
+                        Spacer(Modifier.height(7.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("مصرف‌شده: " + (ratio * 100).toInt() + "٪", color = if (ratio >= .9f) Red else Mint, fontSize = 10.sp)
+                            Text("بودجه: " + money(budget), color = Muted, fontSize = 10.sp)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Lightbulb, null, tint = Mint, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp)); Text("با تعیین بودجه، کنترل هزینه‌ها دقیق‌تر می‌شود.", color = Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("تراکنش‌های اخیر", color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("آخرین تغییرات کیف پولت", color = Muted, fontSize = 10.sp)
+                }
+                TextButton(onClick = all) { Text("همه تراکنش‌ها  ←", color = Mint, fontSize = 11.sp) }
+            }
+        }
+        if (recent.isEmpty()) item { Empty() }
+        else items(recent, key = { it.id }) { EntryRow(it, { edit(it) }, { delete(it) }) }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                Text("جیب‌یار  •  طراحی و توسعه: ایمان سعیدی", color = Muted.copy(alpha = .7f), fontSize = 10.sp)
+            }
+        }
     }
 }
 
