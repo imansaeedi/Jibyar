@@ -56,6 +56,12 @@ class MainActivity : Activity() {
             setOnTouchListener { _, e -> game.renderer.setRun(e.action != MotionEvent.ACTION_UP && e.action != MotionEvent.ACTION_CANCEL); true }
         }
         root.addView(run, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.RIGHT).apply { rightMargin = 24; bottomMargin = 30 })
+        val carButton = TextView(this).apply {
+            text = "سوار ماشین"; gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.WHITE)
+            setPadding(18, 13, 18, 13); setBackgroundColor(0xDD236B62.toInt())
+            setOnClickListener { game.renderer.toggleDrive(); text = if (game.renderer.isDriving()) "پیاده شو" else "سوار ماشین" }
+        }
+        root.addView(carButton, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.RIGHT).apply { rightMargin = 24; bottomMargin = 94 })
         setContentView(root)
         game.onStats = { coins, done -> runOnUiThread { hud.text = "شهر بی‌قانون  •  پول: $coins  •  بسته‌ها: $done/5" } }
     }
@@ -110,11 +116,16 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
     @Volatile private var running = false
     fun setRun(value: Boolean) { running = value }
     private var px = 0f; private var pz = 0f; private var yaw = 0f
+    @Volatile private var driving = false
+    private var carX = 2.5f; private var carZ = 2.5f
+    private var policeX = -16f; private var policeZ = -16f
     private var coins = 0; private var collected = 0
     private val parcels = arrayOf(floatArrayOf(5f,-4f), floatArrayOf(-7f,-8f), floatArrayOf(10f,8f), floatArrayOf(-11f,5f), floatArrayOf(1f,14f))
     private var lastStat = 0L
     fun setMove(x: Float, z: Float) { ix=x; iz=z }
-    fun setLook(delta: Float, run: Boolean) { lookDelta=delta; running=run }
+    fun setLook(delta: Float, run: Boolean) { lookDelta=delta }
+    fun toggleDrive() { if (driving) driving=false else if (hypot(px-carX,pz-carZ)<4.5f) driving=true }
+    fun isDriving() = driving
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(.47f,.68f,.78f,1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -129,13 +140,18 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         yaw = (yaw + lookDelta).let { ((it % 360f)+360f)%360f }
         lookDelta = 0f
-        val speed = if (running) .19f else .105f
+        val speed = if (driving) .30f else if (running) .19f else .105f
         val a = Math.toRadians(yaw.toDouble())
         val forwardX = sin(a).toFloat(); val forwardZ = -cos(a).toFloat()
         val rightX = cos(a).toFloat(); val rightZ = sin(a).toFloat()
         val dx = (rightX*ix + forwardX*iz)*speed
         val dz = (rightZ*ix + forwardZ*iz)*speed
         px = (px+dx).coerceIn(-24f,24f); pz=(pz+dz).coerceIn(-24f,24f)
+        if (!driving) { carX=2.5f; carZ=2.5f }
+        if (collected >= 3) {
+            val pdx=px-policeX; val pdz=pz-policeZ; val distance=hypot(pdx,pdz).coerceAtLeast(.001f)
+            policeX += pdx/distance*.035f; policeZ += pdz/distance*.035f
+        }
         for (i in parcels.indices) if (i >= collected && hypot(px-parcels[i][0],pz-parcels[i][1]) < 1.35f) {
             collected++; coins+=250; stats(coins,collected)
         }
@@ -166,6 +182,15 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
         for (i in -4..4 step 2) {
             drawBox(i*5.4f,1.5f,3.9f,.09f,3f,.09f,.12f,.13f,.15f)
             drawBox(i*5.4f,3.05f,3.9f,.55f,.12f,.55f,1f,.86f,.49f)
+        }
+        drawBox(carX,.38f,carZ,1.65f,.55f,2.65f,.10f,.34f,.48f)
+        drawBox(carX,.78f,carZ-.12f,1.18f,.48f,1.25f,.20f,.54f,.66f)
+        for (side in -1..1 step 2) for (front in -1..1 step 2)
+            drawBox(carX+side*.78f,.22f,carZ+front*.82f,.24f,.42f,.42f,.06f,.07f,.08f)
+        if (collected >= 3) {
+            drawBox(policeX,.45f,policeZ,1.65f,.7f,2.7f,.08f,.12f,.20f)
+            drawBox(policeX,.86f,policeZ,1.12f,.4f,1.2f,.16f,.20f,.28f)
+            drawBox(policeX,.1f,policeZ,.48f,.12f,.22f,.92f,.12f,.12f)
         }
         for (i in collected until parcels.size) {
             val p=parcels[i]
