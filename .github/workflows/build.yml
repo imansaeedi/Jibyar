@@ -42,8 +42,20 @@ jobs:
             <path android:fillColor="#65E0B5" android:pathData="M68,61l13,0l0,13l-13,0z"/>
           </vector>
           EOF
-          sed -i 's/android:label="جیب‌یار"/android:label="جیب‌یار" android:icon="@drawable\/ic_jibyar" android:roundIcon="@drawable\/ic_jibyar"/' source/app/src/main/AndroidManifest.xml
-          sed -i 's/versionCode = 1/versionCode = 3/; s/versionCode = 2/versionCode = 3/; s/versionName = "1.0.0"/versionName = "3.0.0"/; s/versionName = "2.0.0"/versionName = "3.0.0"/' source/app/build.gradle.kts
+          sed -i 's/android:label="جیب‌یار"/android:label="جیب‌یار جدید" android:icon="@drawable\/ic_jibyar" android:roundIcon="@drawable\/ic_jibyar"/' source/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("source/app/build.gradle.kts")
+          s = p.read_text()
+          if "applicationIdSuffix" not in s:
+              if "buildTypes {" not in s:
+                  raise SystemExit("Could not find buildTypes block")
+              s = s.replace("buildTypes {", "buildTypes {\n        debug {\n            applicationIdSuffix = \".next\"\n        }", 1)
+          s = s.replace("versionCode = 1", "versionCode = 10").replace("versionCode = 2", "versionCode = 10")
+          s = s.replace('versionName = "1.0.0"', 'versionName = "3.1.0"').replace('versionName = "2.0.0"', 'versionName = "3.1.0"')
+          p.write_text(s)
+          print("Debug application ID suffix set to .next")
+          PY
 
       - name: Build APK
         uses: gradle/gradle-build-action@v3
