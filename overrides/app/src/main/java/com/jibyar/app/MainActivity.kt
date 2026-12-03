@@ -107,8 +107,10 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
     }
     val income = entries.filter { it.isIncome }.sumOf { it.amount }
     val expense = entries.filter { !it.isIncome }.sumOf { it.amount }
+    val monthKey = SimpleDateFormat("yyyy/MM", Locale("fa", "IR")).format(Date())
+    val monthExpense = entries.filter { !it.isIncome && it.date.startsWith(monthKey) }.sumOf { it.amount }
     val budget = prefs.getLong("budget", 0L)
-    val ratio = if (budget > 0) (expense.toFloat() / budget).coerceIn(0f, 1f) else 0f
+    val ratio = if (budget > 0) (monthExpense.toFloat() / budget).coerceIn(0f, 1f) else 0f
     val save: () -> Unit = { prefs.edit().putString("entries", Gson().toJson(entries.toList())).apply() }
 
     CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl) {
@@ -123,7 +125,7 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
             }
         }) { padding ->
             when (page) {
-                "خانه" -> HomePage(Modifier.padding(padding), income - expense, income, expense, entries.takeLast(5).reversed(), budget, ratio,
+                "خانه" -> HomePage(Modifier.padding(padding), income - expense, income, expense, monthExpense, entries.takeLast(5).reversed(), budget, ratio,
                     { page = "تراکنش‌ها" }, { editing = it; showEntry = true }, { deleteEntry = it })
                 "تراکنش‌ها" -> TransactionsPage(Modifier.padding(padding), entries, query, { query = it }, filter, { filter = it },
                     { editing = it; showEntry = true }, { deleteEntry = it })
@@ -191,7 +193,7 @@ private fun Heading(title: String, subtitle: String) {
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, recent: List<Entry>, budget: Long, ratio: Float,
+private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, monthExpense: Long, recent: List<Entry>, budget: Long, ratio: Float,
                      all: () -> Unit, edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(top = 22.dp, bottom = 25.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +214,7 @@ private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: L
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("بودجه ماهانه", color = White, fontWeight = FontWeight.Bold); Text((ratio * 100).toInt().toString() + "٪", color = if (ratio > .9f) Red else Mint) }
                 Spacer(Modifier.height(10.dp)); LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(9.dp), color = if (ratio > .9f) Red else Mint, trackColor = Panel2)
-                Spacer(Modifier.height(7.dp)); Text(money(expense) + " از " + money(budget) + " تومان", color = Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(7.dp)); Text(money(monthExpense) + " از " + money(budget) + " تومان در این ماه", color = Muted, fontSize = 11.sp)
             }
         } }
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("آخرین تراکنش‌ها", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = all) { Text("مشاهده همه", color = Mint) } } }
