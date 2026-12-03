@@ -147,7 +147,7 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
         val dx = (rightX*ix + forwardX*iz)*speed
         val dz = (rightZ*ix + forwardZ*iz)*speed
         px = (px+dx).coerceIn(-24f,24f); pz=(pz+dz).coerceIn(-24f,24f)
-        if (!driving) { carX=2.5f; carZ=2.5f }
+        if (driving) { carX=px; carZ=pz }
         if (collected >= 3) {
             val pdx=px-policeX; val pdz=pz-policeZ; val distance=hypot(pdx,pdz).coerceAtLeast(.001f)
             policeX += pdx/distance*.035f; policeZ += pdz/distance*.035f
@@ -197,13 +197,15 @@ private class CityRenderer(val stats: (Int, Int) -> Unit) : GLSurfaceView.Render
             drawBox(p[0],.48f,p[1],.72f,.72f,.72f,.95f,.69f,.18f)
             drawBox(p[0],.87f,p[1],.76f,.07f,.76f,.98f,.88f,.51f)
         }
-        drawBox(px,.04f,pz,.9f,.07f,.65f,.12f,.14f,.15f)
-        drawBox(px,.92f,pz,.62f,1.05f,.38f,.13f,.28f,.72f)
-        drawBox(px,1.72f,pz,.48f,.48f,.48f,.79f,.58f,.43f)
-        drawBox(px-.19f,.32f,pz,.18f,.62f,.2f,.12f,.13f,.17f)
-        drawBox(px+.19f,.32f,pz,.18f,.62f,.2f,.12f,.13f,.17f)
-        drawBox(px-.42f,1.02f,pz,.18f,.72f,.2f,.79f,.58f,.43f)
-        drawBox(px+.42f,1.02f,pz,.18f,.72f,.2f,.79f,.58f,.43f)
+        if (!driving) {
+            drawBox(px,.04f,pz,.9f,.07f,.65f,.12f,.14f,.15f)
+            drawBox(px,.92f,pz,.62f,1.05f,.38f,.13f,.28f,.72f)
+            drawBox(px,1.72f,pz,.48f,.48f,.48f,.79f,.58f,.43f)
+            drawBox(px-.19f,.32f,pz,.18f,.62f,.2f,.12f,.13f,.17f)
+            drawBox(px+.19f,.32f,pz,.18f,.62f,.2f,.12f,.13f,.17f)
+            drawBox(px-.42f,1.02f,pz,.18f,.72f,.2f,.79f,.58f,.43f)
+            drawBox(px+.42f,1.02f,pz,.18f,.72f,.2f,.79f,.58f,.43f)
+        }
         val now=System.currentTimeMillis()
         if(now-lastStat>1000L){ stats(coins,collected); lastStat=now }
     }
