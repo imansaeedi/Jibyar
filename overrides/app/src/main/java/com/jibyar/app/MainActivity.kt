@@ -150,7 +150,7 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
         })
         if (deleteEntry != null) AlertDialog(onDismissRequest = { deleteEntry = null }, containerColor = Panel,
             title = { Text("حذف تراکنش؟", color = White) }, text = { Text("این مورد از فهرست حذف خواهد شد.", color = Muted) },
-            confirmButton = { TextButton(onClick = { entries.remove(deleteEntry); save(); deleteEntry = null }) { Text("حذف", color = Red) } },
+            confirmButton = { TextButton(onClick = { deleteEntry?.let { entries.remove(it) }; save(); deleteEntry = null }) { Text("حذف", color = Red) } },
             dismissButton = { TextButton(onClick = { deleteEntry = null }) { Text("انصراف", color = Muted) } })
         if (budgetDialog) AlertDialog(onDismissRequest = { budgetDialog = false }, containerColor = Panel,
             title = { Text("بودجه ماهانه", color = White) },
