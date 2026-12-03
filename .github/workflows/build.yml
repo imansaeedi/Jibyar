@@ -75,10 +75,23 @@ jobs:
           name: JibYar-Test-APK
           path: source/app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Prepare release output
+        id: release_output
+        shell: bash
+        run: |
+          if [ -f source/app/build/outputs/apk/release/jibyar-release.apk ]; then
+            echo "path=source/app/build/outputs/apk/release/jibyar-release.apk" >> "$GITHUB_OUTPUT"
+            echo "name=JibYar-Signed-Release-APK" >> "$GITHUB_OUTPUT"
+            echo "status=SIGNED" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=source/app/build/outputs/apk/release/app-release-unsigned.apk" >> "$GITHUB_OUTPUT"
+            echo "name=JibYar-Unsigned-Release-APK" >> "$GITHUB_OUTPUT"
+            echo "status=UNSIGNED" >> "$GITHUB_OUTPUT"
+            echo "Release APK is unsigned. Add the four Android signing secrets before publishing." > source/app/build/outputs/apk/release/SIGNING_REQUIRED.txt
+          fi
+
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: JibYar-Release-APK
-          path: |
-            source/app/build/outputs/apk/release/app-release-unsigned.apk
-            source/app/build/outputs/apk/release/jibyar-release.apk
+          name: ${{ steps.release_output.outputs.name }}
+          path: ${{ steps.release_output.outputs.path }}
