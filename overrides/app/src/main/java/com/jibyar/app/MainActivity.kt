@@ -3,6 +3,8 @@ package com.jibyar.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,116 +20,210 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import java.security.MessageDigest
 import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Ink = Color(0xFF0A1220)
-private val Panel = Color(0xFF151F30)
-private val Panel2 = Color(0xFF1D2B40)
-private val Mint = Color(0xFF65E0B5)
-private val Muted = Color(0xFF91A0B5)
-private val Red = Color(0xFFFF7D88)
-private val White = Color(0xFFF4F7FB)
+private val Bg = Color(0xFF081321)
+private val Panel = Color(0xFF14243A)
+private val Panel2 = Color(0xFF1D344D)
+private val Mint = Color(0xFF69E4B9)
+private val Muted = Color(0xFF91A4BA)
+private val Red = Color(0xFFFF7F89)
+private val White = Color(0xFFF4F8FC)
 
 data class Entry(val id: Long, val title: String, val amount: Long, val category: String, val isIncome: Boolean, val date: String)
 
 class MainActivity : ComponentActivity() {
+    private var csvPending = ""
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("jibyar_data", MODE_PRIVATE)
         val gson = Gson()
         val type = object : TypeToken<MutableList<Entry>>() {}.type
-        val initial: MutableList<Entry> = try { gson.fromJson(prefs.getString("entries", "[]"), type) ?: mutableListOf() } catch (_: Exception) { mutableListOf() }
+        val initial: List<Entry> = try { gson.fromJson(prefs.getString("entries", "[]"), type) ?: emptyList<Entry>() } catch (_: Exception) { emptyList() }
+        val restored = mutableStateOf<List<Entry>?>(null)
+        val backup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(prefs.getString("entries", "[]") ?: "[]") } }
+        }
+        val restore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) runCatching {
+                val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "[]"
+                restored.value = gson.fromJson<List<Entry>>(json, type) ?: emptyList()
+            }
+        }
+        val csv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+            if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(csvPending) } }
+        }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Panel, onSurface = White)) {
-                JibYarApp(initial) { prefs.edit().putString("entries", gson.toJson(it)).apply() }
+            MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Bg, surface = Panel, onSurface = White)) {
+                JibyarApp(initial, restored.value, prefs,
+                    { backup.launch("Jibyar-backup.json") },
+                    { restore.launch(arrayOf("application/json", "text/*")) },
+                    { rows -> csvPending = rows; csv.launch("Jibyar-transactions.csv") })
             }
         }
     }
 }
 
 @Composable
-fun JibYarApp(starting: List<Entry>, save: (List<Entry>) -> Unit) {
-    val entries = remember { mutableStateListOf<Entry>().also { it.addAll(starting) } }
+private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: android.content.SharedPreferences,
+                      backup: () -> Unit, restore: () -> Unit, exportCsv: (String) -> Unit) {
+    val entries = remember { mutableStateListOf<Entry>().also { it.addAll(initial) } }
     var page by remember { mutableStateOf("خانه") }
-    var dialog by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Entry?>(null) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("همه") }
+    var editing by remember { mutableStateOf<Entry?>(null) }
+    var showEntry by remember { mutableStateOf(false) }
+    var deleteEntry by remember { mutableStateOf<Entry?>(null) }
+    var budgetDialog by remember { mutableStateOf(false) }
+    var budgetText by remember { mutableStateOf(prefs.getLong("budget", 0L).takeIf { it > 0 }?.toString() ?: "") }
+    var pinHash by remember { mutableStateOf(prefs.getString("pin", "") ?: "") }
+    var locked by remember { mutableStateOf(pinHash.isNotBlank()) }
+    var pinDialog by remember { mutableStateOf(false) }
+    var settingPin by remember { mutableStateOf(false) }
+    var splash by remember { mutableStateOf(true) }
+    var notice by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(2400); splash = false }
+    LaunchedEffect(restored) {
+        if (restored != null) {
+            entries.clear(); entries.addAll(restored)
+            prefs.edit().putString("entries", Gson().toJson(restored)).apply()
+            notice = "اطلاعات پشتیبان بازیابی شد"
+        }
+    }
     val income = entries.filter { it.isIncome }.sumOf { it.amount }
     val expense = entries.filter { !it.isIncome }.sumOf { it.amount }
-    val balance = income - expense
+    val budget = prefs.getLong("budget", 0L)
+    val ratio = if (budget > 0) (expense.toFloat() / budget).coerceIn(0f, 1f) else 0f
+    val save: () -> Unit = { prefs.edit().putString("entries", Gson().toJson(entries.toList())).apply() }
+
     CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl) {
-        Scaffold(containerColor = Ink, floatingActionButton = {
-            if (page != "درباره") FloatingActionButton(onClick = { editing = null; dialog = true }, containerColor = Mint, contentColor = Ink, shape = CircleShape) { Icon(Icons.Default.Add, "افزودن") }
+        Scaffold(containerColor = Bg, floatingActionButton = {
+            if (page == "خانه" || page == "تراکنش‌ها") FloatingActionButton(onClick = { editing = null; showEntry = true }, containerColor = Mint, contentColor = Bg) { Icon(Icons.Default.Add, "افزودن") }
         }, bottomBar = {
-            NavigationBar(containerColor = Panel, contentColor = White) {
-                listOf("خانه" to Icons.Default.Home, "تراکنش‌ها" to Icons.Default.ReceiptLong, "گزارش" to Icons.Default.BarChart, "درباره" to Icons.Default.Person).forEach { (name, icon) ->
-                    NavigationBarItem(selected = page == name, onClick = { page = name }, icon = { Icon(icon, null) }, label = { Text(name, fontSize = 10.sp) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Mint, selectedTextColor = Mint, indicatorColor = Panel2, unselectedIconColor = Muted, unselectedTextColor = Muted))
+            NavigationBar(containerColor = Panel) {
+                listOf("خانه" to Icons.Default.Home, "تراکنش‌ها" to Icons.Default.ReceiptLong, "گزارش" to Icons.Default.Analytics, "ابزارها" to Icons.Default.Tune, "درباره" to Icons.Default.Person).forEach { (name, icon) ->
+                    NavigationBarItem(selected = page == name, onClick = { page = name }, icon = { Icon(icon, null) }, label = { Text(name, fontSize = 9.sp) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Mint, selectedTextColor = Mint, indicatorColor = Panel2, unselectedIconColor = Muted, unselectedTextColor = Muted))
                 }
             }
-        }) { pad ->
+        }) { padding ->
             when (page) {
-                "خانه" -> HomePage(Modifier.padding(pad), balance, income, expense, entries.takeLast(5).reversed(), onAll = { page = "تراکنش‌ها" }, onEdit = { editing = it; dialog = true }, onDelete = { entries.remove(it); save(entries.toList()) })
-                "تراکنش‌ها" -> TransactionsPage(Modifier.padding(pad), entries, query, { query = it }, filter, { filter = it }, { editing = it; dialog = true }, { entries.remove(it); save(entries.toList()) })
-                "گزارش" -> ReportsPage(Modifier.padding(pad), income, expense, entries)
-                else -> AboutPage(Modifier.padding(pad))
+                "خانه" -> HomePage(Modifier.padding(padding), income - expense, income, expense, entries.takeLast(5).reversed(), budget, ratio,
+                    { page = "تراکنش‌ها" }, { editing = it; showEntry = true }, { deleteEntry = it })
+                "تراکنش‌ها" -> TransactionsPage(Modifier.padding(padding), entries, query, { query = it }, filter, { filter = it },
+                    { editing = it; showEntry = true }, { deleteEntry = it })
+                "گزارش" -> ReportsPage(Modifier.padding(padding), income, expense, entries)
+                "ابزارها" -> ToolsPage(Modifier.padding(padding), budget, backup, restore, { exportCsv(csvFor(entries)) },
+                    { settingPin = true }, { pinHash = ""; prefs.edit().remove("pin").apply(); notice = "قفل غیرفعال شد" }, { budgetText = budget.toString(); budgetDialog = true })
+                else -> AboutPage(Modifier.padding(padding))
             }
         }
-        if (dialog) EntryDialog(editing, onDismiss = { dialog = false; editing = null }, onSave = { item ->
-            if (editing == null) entries.add(item) else { val i = entries.indexOfFirst { it.id == editing!!.id }; if (i >= 0) entries[i] = item }
-            save(entries.toList()); dialog = false; editing = null
+        if (splash) Splash()
+        if (locked && !splash) PinDialog("قفل جیب‌یار", "رمز چهاررقمی را وارد کن", "ورود", false, { pin ->
+            if (hash(pin) == pinHash) locked = false else notice = "رمز واردشده صحیح نیست"
+        }, {})
+        if (settingPin) PinDialog("تنظیم رمز ورود", "یک رمز چهاررقمی انتخاب کن", "فعال‌سازی", true, { pin ->
+            pinHash = hash(pin); prefs.edit().putString("pin", pinHash).apply()
+            settingPin = false; notice = "قفل برنامه فعال شد"
+        }, { settingPin = false })
+        if (showEntry) EntryDialog(editing, { showEntry = false }, { entry ->
+            if (editing == null) entries.add(entry) else {
+                val index = entries.indexOfFirst { it.id == editing!!.id }
+                if (index >= 0) entries[index] = entry
+            }
+            save(); showEntry = false; editing = null
         })
+        if (deleteEntry != null) AlertDialog(onDismissRequest = { deleteEntry = null }, containerColor = Panel,
+            title = { Text("حذف تراکنش؟", color = White) }, text = { Text("این مورد از فهرست حذف خواهد شد.", color = Muted) },
+            confirmButton = { TextButton(onClick = { entries.remove(deleteEntry); save(); deleteEntry = null }) { Text("حذف", color = Red) } },
+            dismissButton = { TextButton(onClick = { deleteEntry = null }) { Text("انصراف", color = Muted) } })
+        if (budgetDialog) AlertDialog(onDismissRequest = { budgetDialog = false }, containerColor = Panel,
+            title = { Text("بودجه ماهانه", color = White) },
+            text = { OutlinedTextField(budgetText, { budgetText = it.filter(Char::isDigit) }, label = { Text("سقف هزینه به تومان") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+            confirmButton = { TextButton(onClick = { prefs.edit().putLong("budget", budgetText.toLongOrNull() ?: 0L).apply(); budgetDialog = false }) { Text("ذخیره", color = Mint) } })
+        if (notice.isNotBlank()) AlertDialog(onDismissRequest = { notice = "" }, containerColor = Panel, text = { Text(notice, color = White) },
+            confirmButton = { TextButton(onClick = { notice = "" }) { Text("باشه", color = Mint) } })
     }
 }
 
 @Composable
-private fun ScreenTitle(title: String, subtitle: String) {
+private fun Splash() {
+    var go by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { go = true }
+    val scale = animateFloatAsState(if (go) 1f else .65f, tween(900, easing = FastOutSlowInEasing), label = "scale")
+    val alpha = animateFloatAsState(if (go) 1f else 0f, tween(900), label = "alpha")
+    Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(112.dp).scale(scale.value).alpha(alpha.value).background(Panel2, RoundedCornerShape(34.dp)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(64.dp))
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("جیب‌یار", color = White, fontSize = 35.sp, fontWeight = FontWeight.Black, modifier = Modifier.alpha(alpha.value))
+            Text("مدیریت هوشمند پول", color = Muted, fontSize = 13.sp, modifier = Modifier.alpha(alpha.value))
+            Spacer(Modifier.height(30.dp))
+            Text("توسعه‌دهنده: ایمان سعیدی", color = Mint, fontSize = 12.sp, modifier = Modifier.alpha(alpha.value))
+        }
+        Text("نسخه ۳.۰", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp))
+    }
+}
+
+@Composable
+private fun Heading(title: String, subtitle: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, color = White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Text(title, color = White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
         Text(subtitle, color = Muted, fontSize = 12.sp)
     }
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, recent: List<Entry>, onAll: () -> Unit, onEdit: (Entry) -> Unit, onDelete: (Entry) -> Unit) {
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(top = 22.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, recent: List<Entry>, budget: Long, ratio: Float,
+                     all: () -> Unit, edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(top = 22.dp, bottom = 25.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column { Text("جیب‌یار", color = White, fontSize = 29.sp, fontWeight = FontWeight.Black); Text("مدیریت هوشمند پول", color = Muted, fontSize = 12.sp) }
-            Box(Modifier.size(48.dp).background(Panel2, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(26.dp)) }
+            Column { Text("جیب‌یار", color = White, fontSize = 29.sp, fontWeight = FontWeight.Black); Text("کنترل پول، با یک نگاه", color = Muted, fontSize = 12.sp) }
+            Box(Modifier.size(48.dp).background(Panel2, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(27.dp)) }
         } }
         item { Card(shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = Panel2)) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Wallet, null, tint = Mint); Spacer(Modifier.width(8.dp)); Text("موجودی خالص", color = Muted, fontSize = 13.sp) }
-                Spacer(Modifier.height(12.dp))
-                Text("${money(balance)}", color = White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold)
-                Text("تومان", color = Muted, fontSize = 11.sp)
-                Spacer(Modifier.height(22.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(12.dp)); Text(money(balance), color = White, fontSize = 31.sp, fontWeight = FontWeight.ExtraBold); Text("تومان", color = Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(20.dp)); Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MoneyTile("درآمد کل", income, Mint, Modifier.weight(1f), Icons.Default.TrendingUp)
                     MoneyTile("هزینه کل", expense, Red, Modifier.weight(1f), Icons.Default.TrendingDown)
                 }
             }
         } }
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("آخرین تراکنش‌ها", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = onAll) { Text("مشاهده همه", color = Mint) } } }
-        if (recent.isEmpty()) item { EmptyState() } else items(recent, key = { it.id }) { EntryCard(it, { onEdit(it) }, { onDelete(it) }) }
-        item { Text("ساخته‌شده با دقت برای مدیریت بهتر پول", color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) }
+        if (budget > 0) item { Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("بودجه ماهانه", color = White, fontWeight = FontWeight.Bold); Text((ratio * 100).toInt().toString() + "٪", color = if (ratio > .9f) Red else Mint) }
+                Spacer(Modifier.height(10.dp)); LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(9.dp), color = if (ratio > .9f) Red else Mint, trackColor = Panel2)
+                Spacer(Modifier.height(7.dp)); Text(money(expense) + " از " + money(budget) + " تومان", color = Muted, fontSize = 11.sp)
+            }
+        } }
+        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("آخرین تراکنش‌ها", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = all) { Text("مشاهده همه", color = Mint) } } }
+        if (recent.isEmpty()) item { Empty() } else items(recent, key = { it.id }) { EntryRow(it, { edit(it) }, { delete(it) }) }
+        item { Text("طراحی و توسعه: ایمان سعیدی", color = Muted, fontSize = 10.sp) }
     }
 }
 
 @Composable
 private fun MoneyTile(label: String, amount: Long, color: Color, modifier: Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Surface(modifier, color = Ink.copy(alpha = .55f), shape = RoundedCornerShape(17.dp)) {
+    Surface(modifier, color = Bg.copy(alpha = .55f), shape = RoundedCornerShape(17.dp)) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = color, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(label, color = Muted, fontSize = 11.sp) }
             Spacer(Modifier.height(9.dp)); Text(money(amount), color = color, fontSize = 17.sp, fontWeight = FontWeight.Bold); Text("تومان", color = Muted, fontSize = 10.sp)
@@ -136,47 +232,53 @@ private fun MoneyTile(label: String, amount: Long, color: Color, modifier: Modif
 }
 
 @Composable
-private fun TransactionsPage(modifier: Modifier, entries: List<Entry>, query: String, setQuery: (String) -> Unit, filter: String, setFilter: (String) -> Unit, edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
-    val visible = entries.filter { (query.isBlank() || it.title.contains(query, true) || it.category.contains(query, true)) && when(filter) { "درآمد" -> it.isIncome; "هزینه" -> !it.isIncome; else -> true } }.reversed()
+private fun TransactionsPage(modifier: Modifier, entries: List<Entry>, query: String, setQuery: (String) -> Unit, filter: String, setFilter: (String) -> Unit,
+                            edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
+    val shown = entries.filter { (query.isBlank() || it.title.contains(query, true) || it.category.contains(query, true)) &&
+        when (filter) { "درآمد" -> it.isIncome; "هزینه" -> !it.isIncome; else -> true } }.reversed()
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 22.dp)) {
-        ScreenTitle("تراکنش‌ها", "تمام دریافت‌ها و پرداخت‌ها در یک نگاه")
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(query, setQuery, Modifier.fillMaxWidth(), placeholder = { Text("جست‌وجوی عنوان یا دسته‌بندی") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+        Heading("تراکنش‌ها", "تمام دریافت‌ها و پرداخت‌ها در یک نگاه")
+        Spacer(Modifier.height(15.dp))
+        OutlinedTextField(query, setQuery, Modifier.fillMaxWidth(), placeholder = { Text("جست‌وجوی عنوان یا دسته‌بندی") },
+            leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("همه", "درآمد", "هزینه").forEach { FilterChip(selected = filter == it, onClick = { setFilter(it) }, label = { Text(it) }) } }
         Spacer(Modifier.height(8.dp))
-        if (visible.isEmpty()) EmptyState() else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) { items(visible, key = { it.id }) { EntryCard(it, { edit(it) }, { delete(it) }) } }
+        if (shown.isEmpty()) Empty() else LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(shown, key = { it.id }) { EntryRow(it, { edit(it) }, { delete(it) }) }
+        }
     }
 }
 
 @Composable
 private fun ReportsPage(modifier: Modifier, income: Long, expense: Long, entries: List<Entry>) {
     val total = (income + expense).coerceAtLeast(1L)
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ScreenTitle("گزارش مالی", "خلاصه عملکرد بر اساس تراکنش‌های ثبت‌شده")
+    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        Heading("گزارش مالی", "تصویر روشن‌تری از جریان پولت داشته باش")
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text("نسبت درآمد به هزینه", color = White, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(18.dp))
                 Canvas(Modifier.fillMaxWidth().height(14.dp)) {
-                    val w = size.width
                     drawRoundRect(Panel2, cornerRadius = androidx.compose.ui.geometry.CornerRadius(20f))
-                    drawRoundRect(Mint, size = androidx.compose.ui.geometry.Size(w * income.toFloat() / total, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(20f))
+                    drawRoundRect(Mint, size = androidx.compose.ui.geometry.Size(size.width * income.toFloat() / total, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(20f))
                 }
-                Spacer(Modifier.height(16.dp))
-                ReportLine("مجموع درآمد", income, Mint)
-                ReportLine("مجموع هزینه", expense, Red)
-                Divider(color = Panel2, modifier = Modifier.padding(vertical = 10.dp))
-                ReportLine("تعداد تراکنش‌ها", entries.size.toLong(), White)
+                Spacer(Modifier.height(15.dp)); ReportLine("مجموع درآمد", income, Mint); ReportLine("مجموع هزینه", expense, Red)
+                Divider(color = Panel2, modifier = Modifier.padding(vertical = 10.dp)); ReportLine("تعداد تراکنش‌ها", entries.size.toLong(), White)
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(18.dp)) {
-                Text("دسته‌بندی هزینه‌ها", color = White, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
+                Text("هزینه بر اساس دسته‌بندی", color = White, fontWeight = FontWeight.Bold); Spacer(Modifier.height(12.dp))
                 val groups = entries.filter { !it.isIncome }.groupBy { it.category }.mapValues { it.value.sumOf(Entry::amount) }.toList().sortedByDescending { it.second }
-                if (groups.isEmpty()) Text("با ثبت هزینه‌ها، گزارش دسته‌بندی اینجا نمایش داده می‌شود.", color = Muted, fontSize = 12.sp)
+                if (groups.isEmpty()) Text("با ثبت هزینه‌ها، گزارش اینجا نمایش داده می‌شود.", color = Muted, fontSize = 12.sp)
                 groups.forEach { ReportLine(it.first, it.second, Red) }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("تراز مالی", color = White, fontWeight = FontWeight.Bold)
+                Text(money(income - expense) + " تومان", color = if (income >= expense) Mint else Red, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -184,43 +286,83 @@ private fun ReportsPage(modifier: Modifier, income: Long, expense: Long, entries
 
 @Composable
 private fun ReportLine(label: String, amount: Long, color: Color) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) { Text(label, color = Muted, fontSize = 12.sp); Text("${money(amount)} ${if (label == "تعداد تراکنش‌ها") "عدد" else "تومان"}", color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Muted, fontSize = 12.sp)
+        Text(if (label == "تعداد تراکنش‌ها") money(amount) + " عدد" else money(amount) + " تومان", color = color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ToolsPage(modifier: Modifier, budget: Long, backup: () -> Unit, restore: () -> Unit, csv: () -> Unit,
+                      setPin: () -> Unit, removePin: () -> Unit, editBudget: () -> Unit) {
+    Column(modifier.fillMaxSize().padding(20.dp)) {
+        Heading("ابزارهای جیب‌یار", "تنظیمات و امکانات کاربردی")
+        Spacer(Modifier.height(16.dp))
+        Tool(Icons.Default.Flag, "بودجه‌بندی ماهانه", if (budget > 0) "سقف فعلی: " + money(budget) + " تومان" else "برای هزینه‌هایت سقف تعیین کن", editBudget)
+        Tool(Icons.Default.FileDownload, "پشتیبان‌گیری", "ذخیره تراکنش‌ها در فایل JSON", backup)
+        Tool(Icons.Default.Restore, "بازیابی اطلاعات", "بازگردانی فایل پشتیبان جیب‌یار", restore)
+        Tool(Icons.Default.TableChart, "خروجی CSV", "قابل بازشدن در Excel و Google Sheets", csv)
+        Tool(Icons.Default.Lock, "تنظیم رمز ورود", "قفل محلی چهاررقمی برای ورود به برنامه", setPin)
+        Tool(Icons.Default.LockOpen, "حذف قفل برنامه", "غیرفعال‌کردن رمز ورود", removePin)
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.padding(top = 8.dp)) {
+            Column(Modifier.padding(15.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.PrivacyTip, null, tint = Mint); Spacer(Modifier.width(8.dp)); Text("حریم خصوصی", color = White, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(8.dp))
+                Text("اطلاعات مالی در حافظه محلی همین دستگاه ذخیره می‌شود و این نسخه برای ارسال خودکار اطلاعات به سرور طراحی نشده است. برای جلوگیری از ازدست‌رفتن داده‌ها، مرتب پشتیبان بگیر.", color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tool(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, click: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 9.dp).clickable { click() }) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).background(Panel2, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Mint) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp); Text(sub, color = Muted, fontSize = 10.sp) }
+            Icon(Icons.Default.ChevronLeft, null, tint = Muted)
+        }
+    }
 }
 
 @Composable
 private fun AboutPage(modifier: Modifier) {
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ScreenTitle("درباره جیب‌یار", "هویت و اطلاعات برنامه")
+    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        Heading("درباره جیب‌یار", "ابزاری برای مدیریت آگاهانه پول")
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.fillMaxWidth().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(82.dp).background(Panel2, RoundedCornerShape(25.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Default.AccountBalanceWallet, null, tint = Mint, modifier = Modifier.size(42.dp)) }
                 Spacer(Modifier.height(14.dp)); Text("جیب‌یار", color = White, fontSize = 25.sp, fontWeight = FontWeight.Black)
                 Text("همراه هوشمند مدیریت مالی شخصی", color = Muted, fontSize = 12.sp)
                 Divider(color = Panel2, modifier = Modifier.padding(vertical = 20.dp))
-                Text("طراحی و توسعه", color = Muted, fontSize = 12.sp)
-                Text("ایمان سعیدی", color = Mint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp)); Text("نسخه ۲.۰", color = Muted, fontSize = 11.sp)
+                Text("طراحی و توسعه", color = Muted, fontSize = 12.sp); Text("ایمان سعیدی", color = Mint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp)); Text("نسخه ۳.۰", color = Muted, fontSize = 11.sp)
             }
         }
-        Text("اطلاعات مالی شما روی همین دستگاه ذخیره می‌شود.", color = Muted, fontSize = 12.sp)
+        Text("جیب‌یار برای ثبت دستی درآمدها و هزینه‌ها و بررسی روند مالی شخصی ساخته شده است. گزارش‌ها بر اساس اطلاعاتی هستند که خودت ثبت می‌کنی.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
     }
 }
 
 @Composable
-private fun EntryCard(entry: Entry, edit: () -> Unit, delete: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().clickable { edit() }) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).background(if (entry.isIncome) Mint.copy(alpha = .13f) else Red.copy(alpha = .13f), CircleShape), contentAlignment = Alignment.Center) { Icon(if (entry.isIncome) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward, null, tint = if (entry.isIncome) Mint else Red) }
+private fun EntryRow(entry: Entry, edit: () -> Unit, delete: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().clickable { edit() }) {
+        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).background((if (entry.isIncome) Mint else Red).copy(alpha = .13f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(if (entry.isIncome) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward, null, tint = if (entry.isIncome) Mint else Red)
+            }
             Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) { Text(entry.title, color = White, fontWeight = FontWeight.SemiBold); Text("${entry.category}  •  ${entry.date}", color = Muted, fontSize = 10.sp) }
-            Column(horizontalAlignment = Alignment.End) { Text("${if (entry.isIncome) "+" else "−"}${money(entry.amount)}", color = if (entry.isIncome) Mint else Red, fontWeight = FontWeight.Bold, fontSize = 13.sp); Text("تومان", color = Muted, fontSize = 9.sp) }
+            Column(Modifier.weight(1f)) { Text(entry.title, color = White, fontWeight = FontWeight.SemiBold); Text(entry.category + " • " + entry.date, color = Muted, fontSize = 10.sp) }
+            Column(horizontalAlignment = Alignment.End) { Text((if (entry.isIncome) "+" else "−") + money(entry.amount), color = if (entry.isIncome) Mint else Red, fontWeight = FontWeight.Bold, fontSize = 13.sp); Text("تومان", color = Muted, fontSize = 9.sp) }
             IconButton(onClick = delete) { Icon(Icons.Default.DeleteOutline, "حذف", tint = Muted) }
         }
     }
 }
 
 @Composable
-private fun EmptyState() {
+private fun Empty() {
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Default.Inbox, null, tint = Mint, modifier = Modifier.size(34.dp))
@@ -231,24 +373,50 @@ private fun EmptyState() {
 }
 
 @Composable
-private fun EntryDialog(existing: Entry?, onDismiss: () -> Unit, onSave: (Entry) -> Unit) {
+private fun EntryDialog(existing: Entry?, dismiss: () -> Unit, save: (Entry) -> Unit) {
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var amount by remember(existing) { mutableStateOf(existing?.amount?.toString() ?: "") }
     var category by remember(existing) { mutableStateOf(existing?.category ?: "سایر") }
     var income by remember(existing) { mutableStateOf(existing?.isIncome ?: false) }
-    val cats = if (income) listOf("حقوق", "فروش", "هدیه", "سایر") else listOf("خوراک", "خرید", "رفت‌وآمد", "قبض", "تفریح", "سایر")
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Panel, title = { Text(if (existing == null) "ثبت تراکنش جدید" else "ویرایش تراکنش", color = White) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(selected = !income, onClick = { income = false; category = "سایر" }, label = { Text("هزینه") }); FilterChip(selected = income, onClick = { income = true; category = "سایر" }, label = { Text("درآمد") }) }
-            OutlinedTextField(title, { title = it }, label = { Text("عنوان") }, singleLine = true)
+    val categories = if (income) listOf("حقوق", "فروش", "هدیه", "سرمایه‌گذاری", "سایر") else listOf("خوراک", "خرید", "رفت‌وآمد", "قبض", "سلامت", "تفریح", "خانه", "سایر")
+    AlertDialog(onDismissRequest = dismiss, containerColor = Panel,
+        title = { Text(if (existing == null) "ثبت تراکنش جدید" else "ویرایش تراکنش", color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !income, onClick = { income = false; category = "سایر" }, label = { Text("هزینه") })
+                FilterChip(selected = income, onClick = { income = true; category = "سایر" }, label = { Text("درآمد") })
+            }
+            OutlinedTextField(title, { title = it }, label = { Text("عنوان تراکنش") }, singleLine = true)
             OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("مبلغ به تومان") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
             Text("دسته‌بندی", color = Muted, fontSize = 12.sp)
-            cats.chunked(3).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { row.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c, fontSize = 10.sp) }) } } }
-        }
-    }, confirmButton = { TextButton(enabled = title.isNotBlank() && (amount.toLongOrNull() ?: 0L) > 0, onClick = {
-        val date = existing?.date ?: SimpleDateFormat("yyyy/MM/dd", Locale("fa", "IR")).format(Date())
-        onSave(Entry(existing?.id ?: System.currentTimeMillis(), title.trim(), amount.toLong(), category, income, date))
-    }) { Text("ذخیره", color = Mint) } }, dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف", color = Muted) } })
+            categories.chunked(3).forEach { group -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { group.forEach { c ->
+                FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c, fontSize = 9.sp) })
+            } } }
+        } },
+        confirmButton = { TextButton(enabled = title.isNotBlank() && (amount.toLongOrNull() ?: 0L) > 0, onClick = {
+            val date = existing?.date ?: SimpleDateFormat("yyyy/MM/dd", Locale("fa", "IR")).format(Date())
+            save(Entry(existing?.id ?: System.currentTimeMillis(), title.trim(), amount.toLong(), category, income, date))
+        }) { Text("ذخیره", color = Mint) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
 }
 
+@Composable
+private fun PinDialog(title: String, subtitle: String, button: String, dismissible: Boolean, confirm: (String) -> Unit, dismiss: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = { if (dismissible) dismiss() }, containerColor = Panel,
+        title = { Text(title, color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(subtitle, color = Muted, fontSize = 12.sp)
+            OutlinedTextField(pin, { if (it.length <= 4 && it.all(Char::isDigit)) pin = it }, label = { Text("رمز چهاررقمی") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        } },
+        confirmButton = { TextButton(enabled = pin.length == 4, onClick = { confirm(pin); pin = "" }) { Text(button, color = Mint) } },
+        dismissButton = { if (dismissible) TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
+}
+
+private fun hash(pin: String): String = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray()).joinToString("") { "%02x".format(it) }
 private fun money(value: Long): String = DecimalFormat("#,###").format(value)
+private fun csvFor(entries: List<Entry>): String {
+    val rows = entries.map { (if (it.isIncome) "درآمد" else "هزینه") + "," + it.title.replace(",", " ") + "," + it.amount + "," + it.category + "," + it.date }
+    return (listOf("نوع,عنوان,مبلغ (تومان),دسته‌بندی,تاریخ") + rows).joinToString("\n")
+}
