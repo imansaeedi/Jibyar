@@ -31,6 +31,20 @@ jobs:
           echo '--- KOTLIN SOURCES ---'
           find source/app/src/main -type f \( -name '*.kt' -o -name '*.java' \) -exec sh -c 'echo "### $1"; sed -n '1,260p' "$1"' _ {} \;
 
+      - name: Apply redesigned app and launcher identity
+        run: |
+          cp overrides/app/src/main/java/com/jibyar/app/MainActivity.kt source/app/src/main/java/com/jibyar/app/MainActivity.kt
+          mkdir -p source/app/src/main/res/drawable
+          cat > source/app/src/main/res/drawable/ic_jibyar.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#0A1220" android:pathData="M0,0h108v108h-108z"/>
+            <path android:fillColor="#65E0B5" android:pathData="M27,31h54v8h-54zM27,45h54v8h-54zM27,59h34v8h-34z"/>
+            <path android:fillColor="#65E0B5" android:pathData="M68,61l13,0l0,13l-13,0z"/>
+          </vector>
+          EOF
+          sed -i 's/android:label="جیب‌یار"/android:label="جیب‌یار" android:icon="@drawable\/ic_jibyar" android:roundIcon="@drawable\/ic_jibyar"/' source/app/src/main/AndroidManifest.xml
+          sed -i 's/versionCode = 1/versionCode = 2/; s/versionName = "1.0.0"/versionName = "2.0.0"/' source/app/build.gradle.kts
+
       - name: Build APK
         uses: gradle/gradle-build-action@v3
         with:
