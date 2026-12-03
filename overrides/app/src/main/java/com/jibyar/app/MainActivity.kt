@@ -279,7 +279,7 @@ private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: L
         }
         item {
             Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-                Box {
+                Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF24385B), Color(0xFF142B43), Panel2)))) {
                     Canvas(Modifier.matchParentSize()) {
                         drawCircle(Mint.copy(alpha = .07f), radius = size.width * .42f, center = androidx.compose.ui.geometry.Offset(size.width * 1.02f, size.height * .08f))
                         drawCircle(Mint.copy(alpha = .045f), radius = size.width * .28f, center = androidx.compose.ui.geometry.Offset(size.width * .86f, size.height * .12f))
