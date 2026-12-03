@@ -47,18 +47,14 @@ jobs:
           from pathlib import Path
           p = Path("source/app/build.gradle.kts")
           s = p.read_text()
-          if "applicationIdSuffix" not in s:
-              if "buildTypes {" in s:
-                  s = s.replace("buildTypes {", "buildTypes {\n        debug {\n            applicationIdSuffix = \".next\"\n        }", 1)
-              else:
-                  pos = s.rfind("}")
-                  if pos < 0:
-                      raise SystemExit("Could not find android block")
-                  s = s[:pos] + '    buildTypes { debug { applicationIdSuffix = ".next" } }\n' + s[pos:]
+          old = 'applicationId = "com.jibyar.app"'
+          if old not in s:
+              raise SystemExit("Expected applicationId declaration was not found")
+          s = s.replace(old, 'applicationId = "com.jibyar.app.next"', 1)
           s = s.replace("versionCode = 1", "versionCode = 10").replace("versionCode = 2", "versionCode = 10")
           s = s.replace('versionName = "1.0.0"', 'versionName = "3.1.0"').replace('versionName = "2.0.0"', 'versionName = "3.1.0"')
           p.write_text(s)
-          print("Debug application ID suffix set to .next")
+          print("Application ID set to com.jibyar.app.next")
           PY
 
       - name: Build APK
