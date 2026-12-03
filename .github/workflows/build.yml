@@ -95,3 +95,5 @@ jobs:
         with:
           name: ${{ steps.release_output.outputs.name }}
           path: ${{ steps.release_output.outputs.path }}
+
+# Rebuild trigger: ensure the latest app source is packaged.
