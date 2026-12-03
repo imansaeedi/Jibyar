@@ -45,6 +45,9 @@ private val Red = Color(0xFFFF7F89)
 private val White = Color(0xFFF4F8FC)
 
 data class Entry(val id: Long, val title: String, val amount: Long, val category: String, val isIncome: Boolean, val date: String)
+data class Debt(val id: Long, val title: String, val amount: Long, val paid: Long, val isOwedToMe: Boolean, val dueDate: String) {
+    val remaining: Long get() = (amount - paid).coerceAtLeast(0L)
+}
 
 class MainActivity : ComponentActivity() {
     private var csvPending = ""
@@ -54,6 +57,8 @@ class MainActivity : ComponentActivity() {
         val gson = Gson()
         val type = object : TypeToken<MutableList<Entry>>() {}.type
         val initial: List<Entry> = try { gson.fromJson(prefs.getString("entries", "[]"), type) ?: emptyList<Entry>() } catch (_: Exception) { emptyList() }
+        val debtType = object : TypeToken<MutableList<Debt>>() {}.type
+        val initialDebts: List<Debt> = try { gson.fromJson(prefs.getString("debts", "[]"), debtType) ?: emptyList<Debt>() } catch (_: Exception) { emptyList() }
         val restored = mutableStateOf<List<Entry>?>(null)
         val backup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(prefs.getString("entries", "[]") ?: "[]") } }
@@ -69,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Bg, surface = Panel, onSurface = White)) {
-                JibyarApp(initial, restored.value, prefs,
+                JibyarApp(initial, initialDebts, restored.value, prefs,
                     { backup.launch("Jibyar-backup.json") },
                     { restore.launch(arrayOf("application/json", "text/*")) },
                     { rows -> csvPending = rows; csv.launch("Jibyar-transactions.csv") })
@@ -79,9 +84,12 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: android.content.SharedPreferences,
+private fun JibyarApp(initial: List<Entry>, initialDebts: List<Debt>, restored: List<Entry>?, prefs: android.content.SharedPreferences,
                       backup: () -> Unit, restore: () -> Unit, exportCsv: (String) -> Unit) {
     val entries = remember { mutableStateListOf<Entry>().also { it.addAll(initial) } }
+    val debts = remember { mutableStateListOf<Debt>().also { it.addAll(initialDebts) } }
+    var showDebtDialog by remember { mutableStateOf(false) }
+    var settlingDebt by remember { mutableStateOf<Debt?>(null) }
     var page by remember { mutableStateOf("خانه") }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("همه") }
@@ -130,8 +138,9 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
                 "تراکنش‌ها" -> TransactionsPage(Modifier.padding(padding), entries, query, { query = it }, filter, { filter = it },
                     { editing = it; showEntry = true }, { deleteEntry = it })
                 "گزارش" -> ReportsPage(Modifier.padding(padding), income, expense, entries)
+                "بدهی‌ها" -> DebtsPage(Modifier.padding(padding), debts, { showDebtDialog = true }, { settlingDebt = it }, { debt -> debts.remove(debt); prefs.edit().putString("debts", Gson().toJson(debts.toList())).apply() }, { page = "ابزارها" })
                 "ابزارها" -> ToolsPage(Modifier.padding(padding), budget, backup, restore, { exportCsv(csvFor(entries)) },
-                    { settingPin = true }, { pinHash = ""; prefs.edit().remove("pin").apply(); notice = "قفل غیرفعال شد" }, { budgetText = budget.toString(); budgetDialog = true })
+                    { settingPin = true }, { pinHash = ""; prefs.edit().remove("pin").apply(); notice = "قفل غیرفعال شد" }, { budgetText = budget.toString(); budgetDialog = true }, { page = "بدهی‌ها" })
                 else -> AboutPage(Modifier.padding(padding))
             }
         }
@@ -143,6 +152,18 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
             pinHash = hash(pin); prefs.edit().putString("pin", pinHash).apply()
             settingPin = false; notice = "قفل برنامه فعال شد"
         }, { settingPin = false })
+        if (showDebtDialog) DebtDialog({ showDebtDialog = false }) { debt ->
+            debts.add(debt); prefs.edit().putString("debts", Gson().toJson(debts.toList())).apply()
+            showDebtDialog = false
+        }
+        if (settlingDebt != null) SettleDebtDialog(settlingDebt!!, { settlingDebt = null }) { amount ->
+            val current = settlingDebt!!
+            val updated = current.copy(paid = (current.paid + amount).coerceAtMost(current.amount))
+            val index = debts.indexOfFirst { it.id == current.id }
+            if (index >= 0) debts[index] = updated
+            prefs.edit().putString("debts", Gson().toJson(debts.toList())).apply()
+            settlingDebt = null
+        }
         if (showEntry) EntryDialog(editing, { showEntry = false }, { entry ->
             if (editing == null) entries.add(entry) else {
                 val index = entries.indexOfFirst { it.id == editing!!.id }
@@ -432,11 +453,12 @@ private fun ReportLine(label: String, amount: Long, color: Color) {
 
 @Composable
 private fun ToolsPage(modifier: Modifier, budget: Long, backup: () -> Unit, restore: () -> Unit, csv: () -> Unit,
-                      setPin: () -> Unit, removePin: () -> Unit, editBudget: () -> Unit) {
+                      setPin: () -> Unit, removePin: () -> Unit, editBudget: () -> Unit, openDebts: () -> Unit) {
     Column(modifier.fillMaxSize().padding(20.dp)) {
         Heading("ابزارهای جیب‌یار", "تنظیمات و امکانات کاربردی")
         Spacer(Modifier.height(16.dp))
         Tool(Icons.Default.Flag, "بودجه‌بندی ماهانه", if (budget > 0) "سقف فعلی: " + money(budget) + " تومان" else "برای هزینه‌هایت سقف تعیین کن", editBudget)
+        Tool(Icons.Default.Handshake, "مدیریت بدهی و طلب", "ثبت بدهی، طلب و تسویه مرحله‌ای", openDebts)
         Tool(Icons.Default.FileDownload, "پشتیبان‌گیری", "ذخیره تراکنش‌ها در فایل JSON", backup)
         Tool(Icons.Default.Restore, "بازیابی اطلاعات", "بازگردانی فایل پشتیبان جیب‌یار", restore)
         Tool(Icons.Default.TableChart, "خروجی CSV", "قابل بازشدن در Excel و Google Sheets", csv)
@@ -450,6 +472,119 @@ private fun ToolsPage(modifier: Modifier, budget: Long, backup: () -> Unit, rest
             }
         }
     }
+}
+
+
+
+@Composable
+private fun DebtsPage(modifier: Modifier, debts: List<Debt>, add: () -> Unit, settle: (Debt) -> Unit, delete: (Debt) -> Unit, back: () -> Unit) {
+    val owedToMe = debts.filter { it.isOwedToMe && it.remaining > 0 }.sumOf { it.remaining }
+    val iOwe = debts.filter { !it.isOwedToMe && it.remaining > 0 }.sumOf { it.remaining }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 18.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Heading("بدهی و طلب", "همه حساب‌های باز، مرتب و شفاف")
+            }
+            TextButton(onClick = back) { Text("بازگشت", color = Mint) }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            DebtSummary("طلب من", owedToMe, Mint, Modifier.weight(1f))
+            DebtSummary("بدهی من", iOwe, Red, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(14.dp))
+        Button(onClick = add, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg), shape = RoundedCornerShape(15.dp)) {
+            Icon(Icons.Default.Add, null); Spacer(Modifier.width(7.dp)); Text("ثبت بدهی یا طلب")
+        }
+        Spacer(Modifier.height(12.dp))
+        if (debts.isEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Handshake, null, tint = Mint, modifier = Modifier.size(38.dp))
+                    Spacer(Modifier.height(9.dp))
+                    Text("هنوز حسابی ثبت نکردی", color = White, fontWeight = FontWeight.Bold)
+                    Text("با ثبت اولین بدهی یا طلب، مانده حساب‌ها اینجا نمایش داده می‌شود.", color = Muted, fontSize = 11.sp)
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(debts.sortedByDescending { it.id }, key = { it.id }) { debt ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(38.dp).background((if (debt.isOwedToMe) Mint else Red).copy(alpha = .13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                    Icon(if (debt.isOwedToMe) Icons.Default.CallReceived else Icons.Default.CallMade, null, tint = if (debt.isOwedToMe) Mint else Red)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(debt.title, color = White, fontWeight = FontWeight.Bold)
+                                    Text((if (debt.isOwedToMe) "طلب از دیگران" else "بدهی من") + " • سررسید: " + debt.dueDate, color = Muted, fontSize = 10.sp)
+                                }
+                                IconButton(onClick = { delete(debt) }) { Icon(Icons.Default.DeleteOutline, "حذف", tint = Muted) }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("مبلغ اولیه: " + money(debt.amount), color = Muted, fontSize = 10.sp)
+                                Text("باقی‌مانده: " + money(debt.remaining) + " تومان", color = if (debt.isOwedToMe) Mint else Red, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            LinearProgressIndicator(progress = { if (debt.amount > 0) debt.paid.toFloat() / debt.amount else 0f }, modifier = Modifier.fillMaxWidth().height(6.dp), color = Mint, trackColor = Panel2)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("تسویه‌شده: " + money(debt.paid), color = Muted, fontSize = 10.sp)
+                                TextButton(enabled = debt.remaining > 0, onClick = { settle(debt) }) { Text(if (debt.isOwedToMe) "ثبت دریافت" else "ثبت پرداخت", color = Mint) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebtSummary(label: String, amount: Long, color: Color, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp)) {
+        Column(Modifier.padding(13.dp)) {
+            Text(label, color = Muted, fontSize = 11.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(money(amount), color = color, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+            Text("تومان", color = Muted, fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun DebtDialog(dismiss: () -> Unit, save: (Debt) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var due by remember { mutableStateOf("بدون سررسید") }
+    var isOwedToMe by remember { mutableStateOf(true) }
+    AlertDialog(onDismissRequest = dismiss, containerColor = Panel,
+        title = { Text("ثبت بدهی یا طلب", color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FilterChip(selected = isOwedToMe, onClick = { isOwedToMe = true }, label = { Text("از من طلب دارند؟ خیر، طلب من است") })
+                FilterChip(selected = !isOwedToMe, onClick = { isOwedToMe = false }, label = { Text("من بدهکارم") })
+            }
+            OutlinedTextField(title, { title = it }, label = { Text("نام شخص یا توضیح") }, singleLine = true)
+            OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("مبلغ کل به تومان") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+            OutlinedTextField(due, { due = it }, label = { Text("سررسید (مثلاً ۱۴۰۵/۱۰/۱۵)") }, singleLine = true)
+        } },
+        confirmButton = { TextButton(enabled = title.isNotBlank() && (amount.toLongOrNull() ?: 0L) > 0, onClick = {
+            save(Debt(System.currentTimeMillis(), title.trim(), amount.toLong(), 0L, isOwedToMe, due.ifBlank { "بدون سررسید" }))
+        }) { Text("ذخیره", color = Mint) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
+}
+
+@Composable
+private fun SettleDebtDialog(debt: Debt, dismiss: () -> Unit, confirm: (Long) -> Unit) {
+    var amount by remember(debt.id, debt.paid) { mutableStateOf(debt.remaining.toString()) }
+    AlertDialog(onDismissRequest = dismiss, containerColor = Panel,
+        title = { Text(if (debt.isOwedToMe) "ثبت دریافت از " + debt.title else "ثبت پرداخت به " + debt.title, color = White) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مانده حساب: " + money(debt.remaining) + " تومان", color = Muted, fontSize = 12.sp)
+            OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("مبلغ این تسویه") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+        } },
+        confirmButton = { TextButton(enabled = (amount.toLongOrNull() ?: 0L) in 1..debt.remaining, onClick = { confirm(amount.toLong()) }) { Text("ثبت تسویه", color = Mint) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("انصراف", color = Muted) } })
 }
 
 @Composable
