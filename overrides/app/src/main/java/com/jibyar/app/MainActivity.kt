@@ -125,7 +125,7 @@ private fun JibyarApp(initial: List<Entry>, restored: List<Entry>?, prefs: andro
             }
         }) { padding ->
             when (page) {
-                "خانه" -> HomePage(Modifier.padding(padding), income - expense, income, expense, monthExpense, entries.takeLast(5).reversed(), budget, ratio,
+                "خانه" -> HomePage(Modifier.padding(padding), income - expense, income, expense, monthExpense, entries.takeLast(5).reversed(), budget, ratio, entries,
                     { page = "تراکنش‌ها" }, { editing = it; showEntry = true }, { deleteEntry = it })
                 "تراکنش‌ها" -> TransactionsPage(Modifier.padding(padding), entries, query, { query = it }, filter, { filter = it },
                     { editing = it; showEntry = true }, { deleteEntry = it })
@@ -180,7 +180,7 @@ private fun Splash() {
             Spacer(Modifier.height(30.dp))
             Text("توسعه‌دهنده: ایمان سعیدی", color = Mint, fontSize = 12.sp, modifier = Modifier.alpha(alpha.value))
         }
-        Text("نسخه ۳.۰", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp))
+        Text("نسخه ۴.۰", color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp))
     }
 }
 
@@ -193,7 +193,7 @@ private fun Heading(title: String, subtitle: String) {
 }
 
 @Composable
-private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, monthExpense: Long, recent: List<Entry>, budget: Long, ratio: Float,
+private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: Long, monthExpense: Long, recent: List<Entry>, budget: Long, ratio: Float, allEntries: List<Entry>,
                      all: () -> Unit, edit: (Entry) -> Unit, delete: (Entry) -> Unit) {
     val positive = balance >= 0
     LazyColumn(
@@ -287,6 +287,7 @@ private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: L
                 }
             }
         }
+        item { InsightCard(allEntries, monthExpense, budget) }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -301,6 +302,58 @@ private fun HomePage(modifier: Modifier, balance: Long, income: Long, expense: L
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 Text("جیب‌یار  •  طراحی و توسعه: ایمان سعیدی", color = Muted.copy(alpha = .7f), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun InsightCard(entries: List<Entry>, monthExpense: Long, budget: Long) {
+    val expenses = entries.filter { !it.isIncome }
+    val top = expenses.groupBy { it.category }.mapValues { it.value.sumOf(Entry::amount) }.maxByOrNull { it.value }
+    val biggest = expenses.maxByOrNull { it.amount }
+    val average = if (expenses.isNotEmpty()) expenses.sumOf { it.amount } / expenses.size else 0L
+    val usage = if (budget > 0) (monthExpense.toFloat() / budget).coerceIn(0f, 1f) else 0f
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).background(Mint.copy(alpha = .13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = Mint)
+                }
+                Spacer(Modifier.width(9.dp))
+                Column {
+                    Text("هوش مالی جیب‌یار", color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("چند نکته از الگوی خرج‌کردنت", color = Muted, fontSize = 10.sp)
+                }
+            }
+            if (expenses.isEmpty()) {
+                Text("با ثبت چند هزینه، اینجا الگوی خرج‌کردنت و پیشنهادهای کاربردی نمایش داده می‌شود.", color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
+            } else {
+                if (top != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("بیشترین هزینه در دسته", color = Muted, fontSize = 11.sp)
+                        Text(top.key + "  •  " + money(top.value) + " تومان", color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (biggest != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("بزرگ‌ترین تراکنش هزینه", color = Muted, fontSize = 11.sp)
+                        Text(biggest.title + "  •  " + money(biggest.amount), color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("میانگین هر هزینه ثبت‌شده", color = Muted, fontSize = 11.sp)
+                    Text(money(average) + " تومان", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (budget > 0) {
+                    Divider(color = Panel2)
+                    Text(when {
+                        usage >= 1f -> "بودجه ماهانه‌ات پر شده؛ قبل از هزینه بعدی، اولویت‌ها را مرور کن."
+                        usage >= .8f -> "به ۸۰٪ بودجه ماهانه رسیده‌ای؛ کمی محتاط‌تر خرج کن."
+                        else -> "تا اینجای ماه در محدوده بودجه ثبت‌شده هستی. همین روند را حفظ کن."
+                    }, color = if (usage >= .8f) Red else Mint, fontSize = 11.sp, lineHeight = 18.sp)
+                }
             }
         }
     }
@@ -423,7 +476,7 @@ private fun AboutPage(modifier: Modifier) {
                 Text("همراه هوشمند مدیریت مالی شخصی", color = Muted, fontSize = 12.sp)
                 Divider(color = Panel2, modifier = Modifier.padding(vertical = 20.dp))
                 Text("طراحی و توسعه", color = Muted, fontSize = 12.sp); Text("ایمان سعیدی", color = Mint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp)); Text("نسخه ۳.۰", color = Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp)); Text("نسخه ۴.۰", color = Muted, fontSize = 11.sp)
             }
         }
         Text("جیب‌یار برای ثبت دستی درآمدها و هزینه‌ها و بررسی روند مالی شخصی ساخته شده است. گزارش‌ها بر اساس اطلاعاتی هستند که خودت ثبت می‌کنی.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
